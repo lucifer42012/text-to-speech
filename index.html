@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Read Aloud – Text to Speech</title>
+<meta name="claude:search" content="A text-to-speech web app. Paste or type text, or open a PDF or an image, pick a voice, adjust speed and pitch, and have the browser read it aloud with the current word highlighted. Scanned PDFs and images are read with OCR. Similar to a read-aloud or screen reader tool.">
+<style>
+:root{
+  --bg:#f3f5f1; --surface:#ffffff; --ink:#18201b; --muted:#5d6b62; --line:#d5dcd5;
+  --accent:#1f6f50; --accent-ink:#ffffff; --mark:#ffe08a; --mark-ink:#18201b;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121815; --surface:#1b2420; --ink:#e8eee9; --muted:#9fb0a5; --line:#2e3b34;
+    --accent:#5cc79a; --accent-ink:#0d1a13; --mark:#6b5a1c; --mark-ink:#fff4cc;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121815; --surface:#1b2420; --ink:#e8eee9; --muted:#9fb0a5; --line:#2e3b34;
+  --accent:#5cc79a; --accent-ink:#0d1a13; --mark:#6b5a1c; --mark-ink:#fff4cc;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,"Iowan Old Style","Times New Roman",serif}
+main{max-width:760px;margin:0 auto;padding:28px 18px 48px}
+h1{font-size:2rem;margin:0 0 4px;letter-spacing:-.01em}
+.sub{margin:0 0 22px;color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px}
+label,.lbl{display:block;font:600 .85rem system-ui,sans-serif;margin-bottom:6px}
+textarea,.reader{width:100%;min-height:220px;max-height:50vh;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:1.1rem/1.7 Georgia,serif;resize:vertical;white-space:pre-wrap;word-wrap:break-word}
+.reader{display:none}
+mark{background:var(--mark);color:var(--mark-ink);border-radius:3px;padding:0 1px}
+.meta{display:flex;justify-content:space-between;font:.8rem system-ui,sans-serif;color:var(--muted);margin:6px 0 16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin-bottom:18px}
+.grid .full{grid-column:1/-1}
+select,input[type=range]{width:100%}
+select{padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:1rem system-ui,sans-serif}
+input[type=range]{accent-color:var(--accent)}
+.val{font-weight:400;color:var(--muted)}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+button{font:600 1rem system-ui,sans-serif;padding:11px 20px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.note{margin-top:14px;font:.85rem system-ui,sans-serif;color:var(--muted)}
+.err{color:#b3261e}
+.import{border:1px dashed var(--line);border-radius:8px;padding:12px;margin-bottom:16px;font-family:system-ui,sans-serif}
+.import input[type=file]{width:100%;font:.95rem system-ui,sans-serif;margin-bottom:10px}
+.import .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.import .row>div{flex:1 1 240px}
+.import .note{margin:8px 0 0}
+@media (max-width:520px){.grid{grid-template-columns:1fr}}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+<main>
+  <h1>Read Aloud</h1>
+  <p class="sub">Paste text or open a PDF, choose a voice, and listen.</p>
+
+  <section class="panel">
+    <div class="import">
+      <label for="file">Open a PDF or image</label>
+      <input id="file" type="file" accept="application/pdf,.pdf,image/*">
+      <div class="row">
+        <div>
+          <label for="ocr">Scanned pages</label>
+          <select id="ocr">
+            <option value="auto">Use OCR only when a page has no text</option>
+            <option value="always">Use OCR on every page</option>
+            <option value="never">Skip pages with no text</option>
+          </select>
+        </div>
+        <button id="stopImp" type="button" disabled>Stop loading</button>
+      </div>
+      <p class="note" id="impStatus">Text PDFs load instantly. Scanned PDFs and images are read with OCR, which sends each page to Claude and uses your Claude usage.</p>
+    </div>
+    <label for="text">Text to read</label>
+    <textarea id="text" placeholder="Type or paste text here…">Welcome. This app uses your browser's built-in speech engine, so it works without any account or server. Change the voice, speed, or pitch, then press Speak.</textarea>
+    <div id="reader" class="reader" aria-live="off"></div>
+    <div class="meta"><span id="count">0 characters</span><span id="status">Ready</span></div>
+
+    <div class="grid">
+      <div class="full">
+        <label for="voice">Voice</label>
+        <select id="voice"></select>
+      </div>
+      <div>
+        <label for="rate">Speed <span class="val" id="rateV">1.0×</span></label>
+        <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1">
+      </div>
+      <div>
+        <label for="pitch">Pitch <span class="val" id="pitchV">1.0</span></label>
+        <input id="pitch" type="range" min="0" max="2" step="0.1" value="1">
+      </div>
+      <div class="full">
+        <label for="vol">Volume <span class="val" id="volV">100%</span></label>
+        <input id="vol" type="range" min="0" max="1" step="0.05" value="1">
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="speak" class="primary">Speak</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="clear">Clear text</button>
+    </div>
+    <p class="note" id="note"></p>
+  </section>
+</main>
+
+<script>
+(function(){
+  var synth = window.speechSynthesis;
+  var $ = function(id){return document.getElementById(id)};
+  var text=$('text'), reader=$('reader'), voiceSel=$('voice'), note=$('note'), statusEl=$('status');
+  var speakBtn=$('speak'), pauseBtn=$('pause'), stopBtn=$('stop');
+  var voices=[], utter=null, paused=false;
+
+  if(!synth || typeof SpeechSynthesisUtterance === 'undefined'){
+    note.className='note err';
+    note.textContent='Your browser does not support speech synthesis. Try Chrome, Edge, Safari, or Firefox.';
+    speakBtn.disabled=true; return;
+  }
+
+  function updateCount(){ $('count').textContent = text.value.length + ' characters'; }
+  function setStatus(s){ statusEl.textContent = s; }
+
+  function loadVoices(){
+    voices = synth.getVoices();
+    var prev = voiceSel.value;
+    voiceSel.innerHTML='';
+    voices.forEach(function(v,i){
+      var o=document.createElement('option');
+      o.value=i; o.textContent=v.name+' ('+v.lang+')'+(v.default?' – default':'');
+      voiceSel.appendChild(o);
+    });
+    if(prev) voiceSel.value=prev;
+    else {
+      var lang=(navigator.language||'en').toLowerCase();
+      var idx=voices.findIndex(function(v){return v.lang.toLowerCase()===lang}) ;
+      if(idx<0) idx=voices.findIndex(function(v){return v.default});
+      if(idx>=0) voiceSel.value=idx;
+    }
+    if(!voices.length) note.textContent='No voices found yet. They may take a moment to load.';
+    else note.textContent='';
+  }
+  loadVoices();
+  synth.onvoiceschanged = loadVoices;
+
+  function bindSlider(id, out, fmt){
+    var el=$(id); var f=function(){ $(out).textContent=fmt(el.value) };
+    el.addEventListener('input', f); f();
+  }
+  bindSlider('rate','rateV',function(v){return Number(v).toFixed(1)+'×'});
+  bindSlider('pitch','pitchV',function(v){return Number(v).toFixed(1)});
+  bindSlider('vol','volV',function(v){return Math.round(v*100)+'%'});
+
+  function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+  function showReader(on){
+    reader.style.display = on ? 'block' : 'none';
+    text.style.display = on ? 'none' : 'block';
+  }
+  function highlight(full, start, len){
+    reader.innerHTML = esc(full.slice(0,start)) + '<mark>' + esc(full.slice(start,start+len)) + '</mark>' + esc(full.slice(start+len));
+    var m = reader.querySelector('mark');
+    if(m && m.scrollIntoView) m.scrollIntoView({block:'nearest'});
+  }
+
+  function resetUI(){
+    showReader(false);
+    speakBtn.disabled=false; pauseBtn.disabled=true; stopBtn.disabled=true;
+    pauseBtn.textContent='Pause'; paused=false; utter=null;
+  }
+
+  function detectLang(s){
+    var dev=(s.match(/[\u0900-\u097F]/g)||[]).length;
+    var lat=(s.match(/[A-Za-z]/g)||[]).length;
+    return dev>0 && dev>=lat ? 'hi' : null;
+  }
+
+  function speak(){
+    var t = text.value.trim();
+    if(!t){ setStatus('Enter some text first'); text.focus(); return; }
+    synth.cancel();
+    var full = text.value;
+    utter = new SpeechSynthesisUtterance(full);
+    var v = voices[voiceSel.value];
+    var want = detectLang(full);
+    note.textContent = '';
+    note.className = 'note';
+    if(want && (!v || v.lang.toLowerCase().replace('_','-').indexOf(want)!==0)){
+      var m = voices.findIndex(function(x){ return x.lang.toLowerCase().replace('_','-').indexOf(want)===0; });
+      if(m>=0){ voiceSel.value=m; v=voices[m]; }
+      else {
+        v=null;
+        note.className = 'note err';
+        note.textContent = 'No Hindi voice found on this device, so it may read silently or in the wrong accent. Install a Hindi voice in your system speech settings (on Android: Settings > Text-to-speech > Google > install Hindi), then reload.';
+      }
+    }
+    if(v){ utter.voice=v; utter.lang=v.lang; }
+    else if(want){ utter.lang = 'hi-IN'; }
+    utter.rate=parseFloat($('rate').value);
+    utter.pitch=parseFloat($('pitch').value);
+    utter.volume=parseFloat($('vol').value);
+    utter.onstart=function(){ setStatus('Speaking…'); };
+    utter.onboundary=function(e){
+      if(e.name && e.name!=='word') return;
+      var len = e.charLength;
+      if(!len){ var m=/^\S+/.exec(full.slice(e.charIndex)); len = m?m[0].length:1; }
+      highlight(full, e.charIndex, len);
+    };
+    utter.onend=function(){ setStatus('Finished'); resetUI(); };
+    utter.onerror=function(e){
+      if(e.error==='canceled'||e.error==='interrupted'){ return; }
+      setStatus('Error: '+e.error); resetUI();
+    };
+    reader.textContent = full;
+    showReader(true);
+    speakBtn.disabled=true; pauseBtn.disabled=false; stopBtn.disabled=false;
+    synth.speak(utter);
+  }
+
+  speakBtn.addEventListener('click', speak);
+  pauseBtn.addEventListener('click', function(){
+    if(!paused){ synth.pause(); paused=true; pauseBtn.textContent='Resume'; setStatus('Paused'); }
+    else { synth.resume(); paused=false; pauseBtn.textContent='Pause'; setStatus('Speaking…'); }
+  });
+  stopBtn.addEventListener('click', function(){ synth.cancel(); setStatus('Stopped'); resetUI(); });
+  $('clear').addEventListener('click', function(){ synth.cancel(); resetUI(); text.value=''; updateCount(); text.focus(); setStatus('Ready'); });
+  reader.addEventListener('click', function(){ synth.cancel(); setStatus('Stopped'); resetUI(); text.focus(); });
+  text.addEventListener('input', updateCount);
+  window.addEventListener('beforeunload', function(){ synth.cancel(); });
+  /* ---------- PDF and image import ---------- */
+  var fileIn=$('file'), ocrSel=$('ocr'), stopImp=$('stopImp'), impStatus=$('impStatus');
+  var sample=null, imgLimits=null, ctl=null, stopped=false;
+
+  if(window.claude && window.claude.use){
+    window.claude.use('sample').then(function(s){
+      if(!s) return;
+      sample=s;
+      return s.limits().then(function(l){ imgLimits=l.images||null; }).catch(function(){});
+    }).catch(function(){});
+  }
+
+  function imp(msg, isErr){ impStatus.textContent=msg; impStatus.className='note'+(isErr?' err':''); }
+
+  function itemsToText(items){
+    var s='', prev=null;
+    items.forEach(function(it){
+      if(prev){
+        var h=prev.height||10;
+        if(Math.abs(it.transform[5]-prev.transform[5])>=h*0.5){ if(!/\n$/.test(s)) s+='\n'; }
+        else {
+          var gap=it.transform[4]-(prev.transform[4]+prev.width);
+          if(gap>h*0.15 && !/\s$/.test(s) && !/^\s/.test(it.str)) s+=' ';
+        }
+      }
+      s+=it.str;
+      if(it.hasEOL && !/\n$/.test(s)) s+='\n';
+      if(it.str) prev=it;
+    });
+    return tidy(s);
+  }
+  function tidy(s){
+    return s.replace(/(\w)-\n(\w)/g,'$1$2')
+            .replace(/([^.!?:;\n])\n(?=[^\n])/g,'$1 ')
+            .replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+  }
+
+  function ocr(blob){
+    return sample('Transcribe all readable text in this image exactly as written, in natural reading order. For multi-column layouts, finish one column before the next. Output only the transcribed text with no commentary, headings, or code fences. If there is no text, output nothing.',
+      {images:blob, modelTier:'quick', signal:ctl.signal}).then(function(r){ return tidy(r.text||''); });
+  }
+
+  function pageToBlob(page){
+    var base=page.getViewport({scale:1});
+    var scale=Math.min(3, 1600/Math.max(base.width, base.height));
+    var vp=page.getViewport({scale:scale});
+    var c=document.createElement('canvas');
+    c.width=Math.ceil(vp.width); c.height=Math.ceil(vp.height);
+    var g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
+    return page.render({canvasContext:g, viewport:vp}).promise.then(function(){
+      return new Promise(function(res){ c.toBlob(res,'image/jpeg',0.85); });
+    });
+  }
+
+  function ocrReady(){ return !!(sample && imgLimits); }
+  function fatalOcr(e){ return e && (e.code==='not_granted'||e.code==='rate_limited'||e.code==='session_expired'||e.code==='sampling_disabled'||e.code==='images_unavailable'); }
+  function ocrMsg(e){
+    if(!e) return 'OCR failed.';
+    if(e.code==='not_granted') return 'OCR was not allowed, so scanned pages were skipped.';
+    if(e.code==='rate_limited') return 'OCR hit a usage limit. Try again later.';
+    if(e.code==='session_expired') return 'Sign in to Claude again to use OCR.';
+    return 'OCR failed on a page ('+(e.code||'error')+').';
+  }
+
+  function append(t){
+    if(!t) return;
+    text.value += (text.value ? '\n\n' : '') + t;
+    updateCount();
+  }
+
+  async function loadPdf(file){
+    var lib=window.pdfjsLib;
+    if(!lib){ imp('The PDF reader could not load. Check your connection and reload the page.', true); return; }
+    lib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    var doc;
+    try{
+      doc=await lib.getDocument({data:await file.arrayBuffer(), isEvalSupported:false}).promise;
+    }catch(e){
+      imp(e && e.name==='PasswordException' ? 'This PDF is password protected.' : 'Could not open this PDF.', true); return;
+    }
+    var mode=ocrSel.value, ocrUsed=0, skipped=0, ocrOff=false, lastErr='';
+    text.value=''; updateCount();
+    for(var p=1; p<=doc.numPages; p++){
+      if(stopped) break;
+      imp('Reading page '+p+' of '+doc.numPages+'…');
+      var page=await doc.getPage(p), pt='';
+      if(mode!=='always'){
+        try{ pt=itemsToText((await page.getTextContent()).items); }catch(e){ pt=''; }
+      }
+      var needOcr = mode==='always' || (mode==='auto' && pt.replace(/\s/g,'').length<20);
+      if(needOcr){
+        if(!ocrOff && ocrReady()){
+          imp('Running OCR on page '+p+' of '+doc.numPages+'…');
+          try{
+            var o=await ocr(await pageToBlob(page));
+            if(o){ pt=o; ocrUsed++; }
+          }catch(e){
+            if(e && e.code==='cancelled') break;
+            lastErr=ocrMsg(e);
+            if(fatalOcr(e)) ocrOff=true;
+          }
+        }
+        if(!pt) skipped++;
+      }
+      append(pt);
+    }
+    var msg=stopped ? 'Stopped.' : 'Loaded '+doc.numPages+' page'+(doc.numPages===1?'':'s')+'.';
+    if(ocrUsed) msg+=' '+ocrUsed+' read with OCR.';
+    if(skipped && !ocrReady() && mode!=='never') msg+=' '+skipped+' scanned page'+(skipped===1?'':'s')+' skipped because OCR is not available here.';
+    else if(skipped) msg+=' '+skipped+' page'+(skipped===1?' had':'s had')+' no readable text.';
+    if(lastErr) msg+=' '+lastErr;
+    imp(msg, !text.value.trim());
+  }
+
+  async function loadImage(file){
+    if(!ocrReady()){ imp('Reading images needs OCR, which is not available in this view.', true); return; }
+    if(imgLimits.mediaTypes && imgLimits.mediaTypes.indexOf(file.type)<0){ imp('Use a JPEG, PNG, WebP, or GIF image.', true); return; }
+    imp('Running OCR on the image…');
+    try{
+      var o=await ocr(file);
+      text.value=o; updateCount();
+      imp(o ? 'Image read with OCR.' : 'No readable text found in the image.', !o);
+    }catch(e){
+      if(e && e.code==='cancelled') imp('Stopped.'); else imp(ocrMsg(e), true);
+    }
+  }
+
+  fileIn.addEventListener('change', async function(){
+    var f=fileIn.files && fileIn.files[0]; if(!f) return;
+    synth.cancel(); resetUI(); setStatus('Ready');
+    stopped=false; ctl=new AbortController(); stopImp.disabled=false; fileIn.disabled=true;
+    try{
+      if(f.type==='application/pdf' || /\.pdf$/i.test(f.name)) await loadPdf(f);
+      else if(/^image\//.test(f.type)) await loadImage(f);
+      else imp('Choose a PDF or an image file.', true);
+    }catch(e){ imp('Something went wrong while reading the file.', true); }
+    stopImp.disabled=true; fileIn.disabled=false; fileIn.value='';
+  });
+  stopImp.addEventListener('click', function(){ stopped=true; if(ctl) ctl.abort(); });
+
+  updateCount();
+})();
+</script>
+</body>
+</html>
